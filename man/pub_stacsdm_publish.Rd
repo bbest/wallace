@@ -44,5 +44,6 @@ Sends the catalog written by \code{\link{pub_stacsdm}} to one
   or to serve as static files), a STAC API with the transaction extension,
   or the hosted Ocean Metrics publish API (\code{"hosted"}), where names,
   kinds of file and the quota of the account are checked before anything is
-  uploaded.
+  uploaded. A busy account (another upload still running) is retried by
+  \pkg{stacsdm4r}; when it stays busy the log says so.
 }

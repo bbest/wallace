@@ -59,12 +59,8 @@ uiBottom <- function(mod_INFO) {
       span(pkgName[i], class = "rpkg"),
       "references", br(),
       div(paste(pkgTitl[i]), class = "pkgTitl"),
-      div(paste('Package Developers:', pkgAuts[i]), class = "pkgDes"),
-      a("CRAN", href = file.path("http://cran.r-project.org/web/packages",
-                                 pkgName[i], "index.html"), target = "_blank"), " | ",
-      a("documentation", href = file.path("https://cran.r-project.org/web/packages",
-                                          pkgName[i], paste0(pkgName[i], ".pdf")), target = "_blank"), br()
-    ))
+      div(paste('Package Developers:', pkgAuts[i]), class = "pkgDes")),
+      mod_INFO$pkgLinks[[i]], list(br()))
   }
   ls
 }
@@ -91,7 +87,26 @@ infoGenerator <- function(pkgName, modName, modAuts, modID) {
        modAuts = modAuts,
        pkgName = pkgName,
        pkgTitl = pkgTitl,
-       pkgAuts = pkgAuts)
+       pkgAuts = pkgAuts,
+       pkgLinks = lapply(pkgInfo, pkgLinks))
+}
+
+# The links under a package in a module's footer: its CRAN page and manual, or,
+# for a package that was not installed from a repository and names its own
+# address (DESCRIPTION field URL), that address
+pkgLinks <- function(desc) {
+  urls <- trimws(unlist(strsplit(c(desc$URL, "")[1], "[,[:space:]]+")))
+  urls <- urls[grepl("^https?://", urls)]
+  if (!is.null(desc$Repository) || !length(urls)) {
+    cran <- file.path("https://cran.r-project.org/web/packages", desc$Package)
+    return(list(
+      a("CRAN", href = file.path(cran, "index.html"), target = "_blank"), " | ",
+      a("documentation", href = file.path(cran, paste0(desc$Package, ".pdf")),
+        target = "_blank")))
+  }
+  c(list(a(if (grepl("github.com", urls[1], fixed = TRUE)) "GitHub" else "website",
+           href = urls[1], target = "_blank")),
+    if (length(urls) > 1) list(" | ", a("documentation", href = urls[2], target = "_blank")))
 }
 
 # Join a string vector into a single string separated by commas

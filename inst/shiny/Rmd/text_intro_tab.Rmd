@@ -5,7 +5,7 @@ output: html_document
 
 #### WORKFLOW
 
-*Wallace* (v2.2.1) currently includes ten components, or steps of a possible workflow. Each component includes two or more modules, which are possible analyses for that step.  
+*Wallace* (v2.3.0) currently includes eleven components, or steps of a possible workflow. Each component includes two or more modules, which are possible analyses for that step.  
 
 **Components:**  
 
@@ -57,4 +57,7 @@ output: html_document
 - Download Session Code  
 - Download Metadata  
 - Download Package References 
+
+**11.** *Publish*  
+- Publish as STAC  
 

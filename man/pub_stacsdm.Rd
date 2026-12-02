@@ -61,8 +61,9 @@ Maps a Wallace session to calls of the \pkg{stacsdm4r} package:
   assembled with the evaluation metrics and a diagnostics bundle (response
   curves, variable importance) of the selected model, the RMMS record and,
   optionally, a draft ODMAP protocol. Item and Collection are written as a
-  static catalog and validated. Nothing is uploaded: see
-  \code{\link{pub_stacsdm_publish}}.
+  static catalog and validated. Years the specification cannot write (a
+  paleo period) are left out of the Item, with a message. Nothing is
+  uploaded: see \code{\link{pub_stacsdm_publish}}.
 }
 \examples{
 \dontrun{

@@ -99,7 +99,7 @@ test_that("the Item carries the sdm fields mapped from the rmm", {
   expect_match(p[["sdm:method_detail"]], "algorithm maxnet; clamping TRUE; partition block")
   expect_equal(p[["sdm:value_unit"]], "unitless")
   expect_equal(as.numeric(p[["sdm:value_range"]]), c(0, 1))
-  expect_equal(unlist(p[["sdm:env_datetime"]]),
+  expect_equal(as.character(p[["sdm:env_datetime"]]),
                c("1970-01-01T00:00:00Z", "2000-12-31T23:59:59Z"))
   expect_equal(p$title, "Bassaricyon alleni: maxnet, fc.LQ_rm.1, cloglog")
   expect_equal(p[["sci:doi"]], "10.1111/ecog.06547")
@@ -131,14 +131,19 @@ test_that("a thresholded prediction becomes a range Item with the threshold in i
 
 test_that("a raw prediction has no value range and BIOCLIM is an envelope named once", {
   skip_no_stacsdm()
+  # the range is stacsdm4r's to set, for the scales bounded by definition; the
+  # unit is Wallace's: every prediction is an index without one
   raw <- rmm_fx
-  raw$prediction$notes <- "exponential"
-  expect_null(build(rmm = raw)$item$properties[["sdm:value_range"]])
+  raw$prediction$notes <- "raw"
+  p <- build(rmm = raw)$item$properties
+  expect_null(p[["sdm:value_range"]])
+  expect_equal(p[["sdm:value_unit"]], "unitless")
   bc <- suppressMessages(pub_stacsdm(
     tiny, "Sp_x", list(model = list(algorithms = "BIOCLIM"), prediction = list(notes = "BIOCLIM")),
     authority = "u", curModel = "bioclim", odmap = FALSE))
   expect_equal(bc$item$properties[["sdm:method"]], "env_envelope")
   expect_equal(bc$id, "wallace-sp_x-bioclim")
+  expect_null(bc$item$properties[["sdm:value_range"]])
   expect_null(bc$years)
 })
 
@@ -157,11 +162,28 @@ test_that("a transfer is described by its own threshold and years", {
   # a transfer without a threshold is a suitability surface again
   xf$prediction$transfer$environment1 <- list(thresholdRule = "none")
   expect_equal(build(rmm = xf, xfer = TRUE)$item$properties[["sdm:response_type"]], "suitability")
-  # years RFC 3339 cannot write (ecoClimate's last glacial maximum) are left out
+})
+
+test_that("a paleo period is left out of the Item with a message, not silently", {
+  skip_no_stacsdm()
+  # ecoClimate's last glacial maximum: the specification has no date for it
+  expect_error(stacsdm4r::sdm_from_rmm(
+    list(data = list(environment = list(yearMin = -21000, yearMax = -21000))), "x"),
+    class = "sdm_no_representation")
+  xf <- rmm_fx
   xf$data$transfer$environment1 <- list(yearMin = -21000, yearMax = -21000)
-  paleo <- build(rmm = xf, xfer = TRUE)
+  msgs <- testthat::capture_messages(
+    paleo <- pub_stacsdm(tiny, sp, xf, "Jane Doe", curModel = "fc.LQ_rm.1", xfer = TRUE))
+  expect_match(paste(msgs, collapse = ""),
+               "years of the environmental layers \\(-21000 to -21000\\) are not written")
+  expect_match(paste(msgs, collapse = ""), "cannot carry a period before the year 1")
   expect_null(paleo$item$properties[["sdm:env_datetime"]])
-  expect_null(paleo$years)
+  expect_true(stacsdm4r::sdm_validate(paleo$dir, level = "conformant", rashid = "never")$ok)
+  # the years are kept for the session code, which says the same when it runs
+  expect_equal(unname(paleo$years), c(-21000, -21000))
+  # years the specification can write give no such message
+  expect_false(any(grepl("not written", testthat::capture_messages(
+    pub_stacsdm(tiny, sp, rmm_fx, "Jane Doe", curModel = "fc.LQ_rm.1")))))
 })
 
 test_that("an author or organisation is required", {
@@ -258,11 +280,37 @@ test_that("metrics and a diagnostics bundle come from the selected model", {
   session_code <<- list(pred = pred, model = m, envs = envs, id = out$id)
   # a BIOCLIM evaluation has no tune.args: the model is still found by its name
   bc <- model_bioclim(occs, bg, partblock, terra::rast(envs))
+  expect_null(bc@results$tune.args)
   rmm$model$algorithms <- rmm$prediction$notes <- "BIOCLIM"
   out <- suppressMessages(pub_stacsdm(raster::raster(bc@predictions[[1]]), sp, rmm, "Jane Doe",
                                       evalOut = bc, curModel = "bioclim"))
   expect_equal(out$item$properties[["sdm:evaluation"]]$metrics[[1]]$value, bc@results$auc.train)
   expect_true("diagnostics" %in% names(out$item$assets))
+  # a model in the evaluation that is not there: published, and the log says what is missing
+  msgs <- testthat::capture_messages(
+    out <- pub_stacsdm(pred, sp, rmm_fx, "Jane Doe", evalOut = m, curModel = "fc.H_rm.9"))
+  expect_match(paste(msgs, collapse = ""),
+               "Published without evaluation metrics and diagnostics: no such model")
+  expect_null(out$item$properties[["sdm:evaluation"]])
+  expect_false("diagnostics" %in% names(out$item$assets))
+  # maxent.jar: the response curves are computed by stacsdm4r from the model's lambdas
+  skip_if_not_installed("rJava")
+  skip_if_not(file.exists(file.path(system.file("java", package = "dismo"), "maxent.jar")),
+              "no maxent.jar")
+  mj <- model_maxent(occs, bg, user.grp = partblock, bgMsk = terra::rast(envs),
+                     rms = c(1, 1), rmsStep = 1, fcs = "LQ", clampSel = TRUE,
+                     algMaxent = "maxent.jar", parallel = FALSE)
+  expect_true(inherits(mj@models[[1]], c("MaxEnt", "MaxEnt_model")))
+  rmm <- rmm_fx
+  rmm$model$algorithms <- "maxent.jar"
+  rmm$data$environment$variableNames <- names(envs)
+  out <- suppressMessages(pub_stacsdm(raster::raster(mj@predictions[[1]]), sp, rmm, "Jane Doe",
+                                      evalOut = mj, curModel = "fc.LQ_rm.1"))
+  expect_equal(out$item$properties[["sdm:method"]], "maxent")
+  expect_equal(out$item$properties[["sdm:evaluation"]]$metrics[[1]]$value, mj@results$auc.train)
+  bundle <- stacsdm4r::sdm_read(file.path(out$dir, "wallace", "items", "diagnostics.json"))
+  expect_setequal(vapply(bundle$response_curves, function(x) x$predictor, ""), names(envs))
+  expect_gt(length(bundle$variable_importance), 0)
 })
 
 # publish: three targets, stacsdm4r mocked where it would use the network ----
@@ -317,6 +365,15 @@ test_that("hosted: the token goes to sdm_publish() only and the links come back"
   res <- suppressMessages(pub_stacsdm_publish(cat_fx, "hosted", token = ""))
   expect_null(seen[[2]]$token)
   expect_equal(res$review, "draft")
+  # the review status is the one the hosted API answers the submission with
+  local_mocked_bindings(.package = "stacsdm4r", sdm_publish = function(...) {
+    out <- hosted_result()
+    out$review <- stats::setNames(list(list(status = "submitted", review_status = "pending")),
+                                  cat_fx$id)
+    out
+  })
+  res <- suppressMessages(pub_stacsdm_publish(cat_fx, "hosted", review = TRUE))
+  expect_equal(res$review, "pending")
 })
 
 test_that("a STAC API gets the address of the files and a token only when one is typed", {
@@ -345,8 +402,10 @@ test_that("a failure stops a script, and in the app reports quota and the upgrad
   local_mocked_bindings(.package = "stacsdm4r",
     sdm_publish = function(...) rlang::abort(
       "Upload of 12.0 MB exceeds the quota (0 B used of 10.0 MB; over by 2.0 MB).",
-      class = c("sdm_quota_exceeded", "sdm_api_error")),
-    sdm_plans = function(...) list(upgrade_url = "https://example.org/upgrade"))
+      class = c("sdm_quota_exceeded", "sdm_api_error"),
+      upgrade_url = "https://example.org/upgrade"),
+    # the link comes with the condition: the plans are not asked for
+    sdm_plans = function(...) stop("sdm_plans() was called"))
   expect_error(suppressMessages(pub_stacsdm_publish(cat_fx, "hosted", token = "secret-token")),
                "Nothing was published: Upload of 12.0 MB exceeds the quota")
   local_no_shiny()
@@ -369,6 +428,33 @@ test_that("a failure stops a script, and in the app reports quota and the upgrad
   expect_false(res$overQuota)
   expect_null(res$upgradeUrl)
   expect_match(logger(), "HTTP 401 \\(invalid_token\\)")
+  # an account that stays busy after stacsdm4r's tries: what to do, not the HTTP status
+  local_mocked_bindings(.package = "stacsdm4r", sdm_publish = function(...) rlang::abort(
+    "Upload: HTTP 409 (publish_in_progress)",
+    class = c("sdm_api_publish_in_progress", "sdm_api_error")))
+  logger <- fake_logger()
+  res <- pub_stacsdm_publish(cat_fx, "hosted", logger = logger)
+  expect_false(res$ok)
+  expect_false(res$overQuota)
+  expect_match(logger(), "another upload or removal of this account is still running")
+  expect_match(logger(), "Wait a minute and publish again")
+  expect_false(grepl("409", logger()))
+})
+
+test_that("a catalog the validator does not pass is not handed on", {
+  skip_no_stacsdm()
+  # ok is TRUE, FALSE or NA (not applicable): only TRUE passes
+  real <- stacsdm4r::sdm_validate
+  for (verdict in list(FALSE, NA)) {
+    # the check of the written catalog; stacsdm4r's own checks on the way stay real
+    local_mocked_bindings(.package = "stacsdm4r", sdm_validate = function(x, level = "valid", ...) {
+      if (!identical(level, "conformant")) return(real(x, level, ...))
+      list(ok = verdict, applicable = !is.na(verdict), advice = data.frame(),
+           errors = data.frame(pointer = "/assets/data", message = "is not cloud-optimized"))
+    })
+    expect_error(suppressMessages(pub_stacsdm(tiny, sp, rmm_fx, "Jane Doe")),
+                 "could not be built: /assets/data is not cloud-optimized")
+  }
 })
 
 # the shiny module ----
@@ -481,7 +567,7 @@ test_that("a token typed in the module reaches no saved or generated artefact", 
     },
     sdm_submit_review = function(user, collection, item, ..., token = NULL) {
       calls$review <<- list(user = user, collection = collection, item = item, token = token)
-      list(status = "submitted")
+      list(status = "submitted", review_status = "pending")
     })
   local_mocked_bindings(shinyalert = function(...) invisible(), .package = "shinyalert")
   common <- fake_common()
@@ -505,7 +591,7 @@ test_that("a token typed in the module reaches no saved or generated artefact", 
     session$setInputs(goReview = 1)
     expect_equal(calls$review[c("user", "collection", "token")],
                  list(user = "amnh", collection = "wallace", token = secret))
-    expect_equal(spp[[sp]]$pub$stacsdm$review, "submitted")
+    expect_equal(spp[[sp]]$pub$stacsdm$review, "pending")
     # the saved session: spp and what the module adds to it
     saved <- list(spp = shiny::reactiveValuesToList(spp), module = session$getReturned()$save())
     saved$spp[[sp]]$visualization <- NULL
@@ -524,8 +610,8 @@ test_that("the module links to an upgrade when the quota is used up, and needs a
   skip_no_stacsdm()
   local_mocked_bindings(.package = "stacsdm4r",
     sdm_publish = function(...) rlang::abort("Upload of 12.0 MB exceeds the quota.",
-                                             class = c("sdm_quota_exceeded", "sdm_api_error")),
-    sdm_plans = function(...) list(upgrade_url = "https://example.org/upgrade"))
+                                             class = c("sdm_quota_exceeded", "sdm_api_error"),
+                                             upgrade_url = "https://example.org/upgrade"))
   local_mocked_bindings(shinyalert = function(...) invisible(), .package = "shinyalert")
   common <- fake_common()
   spp <- common$spp
@@ -587,6 +673,29 @@ test_that("the module saves a catalog folder as a zip without an account", {
     expect_match(session_rmd(shiny::reactiveValuesToList(spp)[[sp]])$text,
                  'sdm_publish(pubCatalog_Ba$dir, "wallace_stac")', fixed = TRUE)
   })
+})
+
+test_that("a module's footer links a package that is not from a repository to its own address", {
+  source(system.file("shiny", "helpers.R", package = "wallace"), local = TRUE)
+  html <- function(desc) paste(vapply(pkgLinks(desc), as.character, ""), collapse = "")
+  cran <- html(list(Package = "maxnet", Repository = "CRAN", URL = "https://github.com/x/maxnet"))
+  expect_match(cran, 'href="https://cran.r-project.org/web/packages/maxnet/index.html"', fixed = TRUE)
+  expect_match(cran, 'href="https://cran.r-project.org/web/packages/maxnet/maxnet.pdf"', fixed = TRUE)
+  own <- html(list(Package = "stacsdm4r", URL = paste0(
+    "https://github.com/oceanmetrics/stacsdm4r,\n    https://oceanmetrics.github.io/stacsdm4r/")))
+  expect_false(grepl("cran", own))
+  expect_match(own, '<a href="https://github.com/oceanmetrics/stacsdm4r" target="_blank">GitHub</a>',
+               fixed = TRUE)
+  expect_match(own, 'href="https://oceanmetrics.github.io/stacsdm4r/" target="_blank">documentation',
+               fixed = TRUE)
+  expect_match(html(list(Package = "x", URL = "https://x.example.org")), ">website</a>$")
+  # nothing better is known: the CRAN page, as before
+  expect_match(html(list(Package = "x")), "web/packages/x/index.html", fixed = TRUE)
+  skip_no_stacsdm()
+  info <- infoGenerator("stacsdm4r", "Publish", "Ben Best", "pub_stacsdm")
+  footer <- paste(vapply(uiBottom(info), as.character, ""), collapse = "")
+  expect_match(footer, "github.com/oceanmetrics/stacsdm4r", fixed = TRUE)
+  expect_false(grepl("cran.r-project.org", footer, fixed = TRUE))
 })
 
 test_that("the module's interface offers the three targets and never a plain-text token", {

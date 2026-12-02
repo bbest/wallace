@@ -36,7 +36,13 @@ pub_stacsdm_installed <- function(logger = NULL, pkg = "stacsdm4r") {
 }
 
 # message of a stacsdm4r condition for the log window (it never holds a token)
-pub_stacsdm_msg <- function(e) gsub("\033\\[[0-9;]*m", "", conditionMessage(e))
+pub_stacsdm_msg <- function(e) {
+  if (inherits(e, "sdm_api_publish_in_progress")) {
+    return(paste("another upload or removal of this account is still running.",
+                 "Wait a minute and publish again."))
+  }
+  gsub("\033\\[[0-9;]*m", "", conditionMessage(e))
+}
 
 #' @title pub_stacsdm Describe a model prediction as a STAC catalog
 #' @description Maps a Wallace session to calls of the \pkg{stacsdm4r} package:
@@ -45,8 +51,9 @@ pub_stacsdm_msg <- function(e) gsub("\033\\[[0-9;]*m", "", conditionMessage(e))
 #'   assembled with the evaluation metrics and a diagnostics bundle (response
 #'   curves, variable importance) of the selected model, the RMMS record and,
 #'   optionally, a draft ODMAP protocol. Item and Collection are written as a
-#'   static catalog and validated. Nothing is uploaded: see
-#'   \code{\link{pub_stacsdm_publish}}.
+#'   static catalog and validated. Years the specification cannot write (a
+#'   paleo period) are left out of the Item, with a message. Nothing is
+#'   uploaded: see \code{\link{pub_stacsdm_publish}}.
 #' @param pred RasterLayer or SpatRaster. Prediction to publish.
 #' @param spN character. Species name, as used in Wallace.
 #' @param rmm rangeModelMetadata object of the species, or such a list.
@@ -85,8 +92,7 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
     logger %>% writeLog(type = "error", "Enter the author or organisation of the model.")
     return()
   }
-  # the rmm as sdm_from_rmm() reads it: a transfer has its own threshold and
-  # years, and RFC 3339 has no years before 1000 (ecoClimate records -21000)
+  # the rmm as sdm_from_rmm() reads it: a transfer has its own threshold and years
   sdmRmm <- rmm
   if (xfer) {
     xf <- rmm$prediction$transfer$environment1[c("thresholdRule", "thresholdSet")]
@@ -95,9 +101,6 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
     if (length(unlist(yrs)) == 2) sdmRmm$data$environment[names(yrs)] <- yrs
   }
   yrs <- unlist(sdmRmm$data$environment[c("yearMin", "yearMax")])
-  if (length(yrs) != 2 || any(yrs < 1000 | yrs > 9999)) {
-    yrs <- sdmRmm$data$environment$yearMin <- sdmRmm$data$environment$yearMax <- NULL
-  }
   alg <- rmm$model$algorithms
   thr <- c(sdmRmm$prediction$binary$thresholdRule, "none")[1]
   isThr <- thr != "none"
@@ -105,19 +108,27 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
   src <- file.path(dir, "src")
   res <- tryCatch(smartProgress(logger, "Describing the prediction as STAC...", {
     # metrics, variable importance and response curves of the selected model
-    bundle <- NULL
-    if (!is.null(evalOut)) {
-      # a BIOCLIM evaluation has no tune.args to find the model by
-      if (is.null(evalOut@results$tune.args)) evalOut@results$tune.args <- names(evalOut@models)
-      bundle <- tryCatch(stacsdm4r::sdm_diagnostics_from(
-        evalOut, model = curModel, path = file.path(src, "diagnostics.json")),
-        error = function(e) NULL)
-    }
+    bundle <- if (!is.null(evalOut)) tryCatch(
+      stacsdm4r::sdm_diagnostics_from(evalOut, model = curModel,
+                                      path = file.path(src, "diagnostics.json")),
+      error = function(e) {
+        logger %>% writeLog(hlSpp(spN), "Published without evaluation metrics and ",
+                            "diagnostics: ", pub_stacsdm_msg(e))
+        NULL
+      })
     metrics <- bundle$evaluation$metrics
-    props <- stacsdm4r::sdm_from_rmm(
+    # every Wallace prediction is an index without a unit; stacsdm4r sets the
+    # range of the scales that have one by definition
+    sdmProps <- function(...) stacsdm4r::sdm_from_rmm(
       sdmRmm, source_authority = authority, value_unit = "unitless",
-      value_range = if (isThr || !predType %in% c("raw", "exponential")) 0:1,
-      evaluation = if (length(metrics)) stacsdm4r::sdm_evaluation(metrics = metrics))
+      evaluation = if (length(metrics)) stacsdm4r::sdm_evaluation(metrics = metrics), ...)
+    props <- tryCatch(sdmProps(), sdm_no_representation = function(e) {
+      logger %>% writeLog(
+        hlSpp(spN), "The years of the environmental layers (", paste(yrs, collapse = " to "),
+        ") are not written to the STAC Item: the STAC SDM specification cannot carry a ",
+        "period before the year 1 or after 9999.")
+      sdmProps(env_datetime = NULL)
+    })
     # algorithm, model and prediction type, once each (BIOCLIM names all three alike)
     what <- c(alg, curModel, predType)
     what <- what[!duplicated(tolower(what))]
@@ -155,8 +166,9 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
       keywords = c("species distribution model", "Wallace"))
     catalog <- file.path(dir, "catalog")
     stacsdm4r::sdm_write_catalog(catalog, coll, list(item))
-    v <- stacsdm4r::sdm_validate(catalog, level = "conformant", rashid = "never")
-    if (!v$ok) stop(paste(v$errors$pointer, v$errors$message, collapse = "; "))
+    # with Portolan's rashid on the PATH stacsdm4r runs its checks as well
+    v <- stacsdm4r::sdm_validate(catalog, level = "conformant")
+    if (!isTRUE(v$ok)) stop(paste(v$errors$pointer, v$errors$message, collapse = "; "))
     list(dir = catalog, id = id, collection = collection, item = item,
          threshold = thr, years = yrs, advice = v$advice)
   }), error = function(e) e)
@@ -176,7 +188,8 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
 #'   or to serve as static files), a STAC API with the transaction extension,
 #'   or the hosted Ocean Metrics publish API (\code{"hosted"}), where names,
 #'   kinds of file and the quota of the account are checked before anything is
-#'   uploaded.
+#'   uploaded. A busy account (another upload still running) is retried by
+#'   \pkg{stacsdm4r}; when it stays busy the log says so.
 #' @param catalog list from \code{pub_stacsdm()}, or the path of a catalog folder.
 #' @param target character. \code{"hosted"}, the URL of a STAC API, or a folder.
 #' @param baseUrl character. Address the files are (or will be) served from;
@@ -202,12 +215,10 @@ pub_stacsdm_publish <- function(catalog, target = "hosted", baseUrl = NULL,
     review = review)), error = function(e) e)
   if (inherits(out, "error")) {
     over <- inherits(out, c("sdm_quota_exceeded", "sdm_api_quota_exceeded"))
-    url <- out$response$upgrade_url
-    if (over && is.null(url)) {
-      url <- tryCatch(stacsdm4r::sdm_plans()$upgrade_url, error = function(e) NULL)
-    }
     logger %>% writeLog(type = "error", "Nothing was published: ", pub_stacsdm_msg(out))
-    return(list(ok = FALSE, overQuota = over, upgradeUrl = url))
+    # the link is in the condition (checked before the upload) or in the server's answer
+    return(list(ok = FALSE, overQuota = over,
+                upgradeUrl = c(out$upgrade_url, out$response$upgrade_url)[1]))
   }
   resp <- if (length(out$responses)) out$responses[[1]] else list()
   links <- list(file = resp$links$assets$data, item = out$items$href[1],
@@ -216,5 +227,6 @@ pub_stacsdm_publish <- function(catalog, target = "hosted", baseUrl = NULL,
                       links$item, if (!is.null(out$quota)) paste0(". ", out$quota$message))
   list(ok = TRUE, kind = out$kind, id = out$items$id[1], collection = out$items$collection[1],
        user = out$user, bytes = out$items$bytes[1], links = links,
-       review = if (review) "submitted" else resp$review_status, quota = out$quota$message)
+       review = c(out$review[[out$items$id[1]]]$review_status, if (review) "submitted",
+                  resp$review_status)[1], quota = out$quota$message)
 }

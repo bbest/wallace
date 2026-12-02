@@ -208,8 +208,7 @@ pub_stacsdm_module_server <- function(input, output, session, common) {
                                                token = input$token),
                   "Review submission failed")
     if (is.null(rev)) return()
-    spp[[curSp()]]$pub$stacsdm$review <-
-      if (is.null(rev$status)) "submitted" else rev$status
+    spp[[curSp()]]$pub$stacsdm$review <- c(rev$review_status, rev$status, "submitted")[1]
     spp[[curSp()]]$rmd$pub_stacsdm$review <- TRUE
     logger %>% writeLog(hlSpp(curSp()), "Submitted '", pub$id, "' for review.")
   })

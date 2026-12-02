@@ -4,6 +4,8 @@ wallace 2.3.0
 - New exported functions `pub_stacsdm()` (session objects to a validated STAC catalog) and `pub_stacsdm_publish()` (catalog to a folder, a STAC API or the hosted API).
 - Tokens are typed in the module (the hosted target also reads the environment variable `STACSDM_TOKEN`) and are never written to the log, to a saved session or to the session code; the session code reproduces the publication with `stacsdm4r` and reads the token from `STACSDM_TOKEN`.
 - New suggested package: `stacsdm4r`.
+- Publishing attaches diagnostics for maxnet, maxent.jar and BIOCLIM models. Years the STAC SDM specification cannot write (the paleoclimate layers of ecoClimate) are left out of the Item with a message in the log window, and an account that is busy with another upload is reported as such.
+- A module's footer links a package that was not installed from a repository (such as `stacsdm4r`) to the address in its `DESCRIPTION` instead of a CRAN page that does not exist.
 - Fixed a recycling warning in the session-code knit loop when the number of components is odd.
 
 wallace 2.2.1

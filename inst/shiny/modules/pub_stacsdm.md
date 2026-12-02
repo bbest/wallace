@@ -6,16 +6,16 @@ Model predictions are most useful when they can be found, cited and viewed by ot
 
 **IMPLEMENTATION**
 
-This module is a thin front end to the R package `stacsdm4r`, which does the work. The package is not on CRAN; install it once with
+This module is a thin front end to the R package `stacsdm4r`, which does the work. The package is not on CRAN; install it once from GitHub with
 
 `remotes::install_github("oceanmetrics/stacsdm4r")`
 
 and restart *Wallace*. The module publishes the prediction currently shown in **Component: Visualize Model Results** (or the transferred prediction from **Component: Model Transfer**):
 
-1. **`sdm:` fields**: built from the session's RMMS object (taxon, predictors, algorithm and its settings, partition, threshold rule, years of the environmental layers) with the author or organisation you enter as the source authority.
+1. **`sdm:` fields**: built from the session's RMMS object (taxon, predictors, algorithm and its settings, partition, threshold rule, years of the environmental layers) with the author or organisation you enter as the source authority. The specification writes years as dates, so a period before the year 1 (the paleoclimate layers of ecoClimate) is left out of the Item, with a message in the log window; the RMMS record keeps it.
 2. **COG**: the prediction is written as a Cloud Optimized GeoTIFF with GDAL's COG driver and checked for cloud-optimized layout.
-3. **STAC Item**: assembled from the file (footprint, projection, band statistics, size and checksum) with the evaluation metrics of the selected model (training and cross-validation AUC, continuous Boyce index). A diagnostics bundle holds the numbers behind the diagnostic figures: the metrics for every model, the response curves for a maxnet model and the variable importance where the modeling package recorded it. The RMMS record and, optionally, a draft ODMAP protocol filled from the Item are attached as reports. Fill in the ODMAP draft before you submit it anywhere: only the elements the catalog can answer are filled.
-4. **Validation**: the Item and its Collection are written as a static catalog and validated against the JSON Schema of the extension; the files are checked against what the catalog says about them.
+3. **STAC Item**: assembled from the file (footprint, projection, band statistics, size and checksum) with the evaluation metrics of the selected model (training and cross-validation AUC, continuous Boyce index). A diagnostics bundle holds the numbers behind the diagnostic figures: the metrics for every model, the response curves for a maxnet or a maxent.jar model and the variable importance where the modeling package recorded it. The RMMS record and, optionally, a draft ODMAP protocol filled from the Item are attached as reports. Fill in the ODMAP draft before you submit it anywhere: only the elements the catalog can answer are filled.
+4. **Validation**: the Item and its Collection are written as a static catalog and validated against the JSON Schema of the extension; the files are checked against what the catalog says about them. When Portolan's `rashid` is installed, its checks are run as well.
 5. **Publish** to one of three targets:
     - **Save a catalog folder**: a zip of the static catalog to download; it needs no account. Unzip it on any web server or object store. If you enter the address the files will be served from, the links in the catalog are made absolute.
     - **My STAC API**: the Collection and the Item are created or updated through the transaction extension of a STAC API you run. An API stores metadata, not files: host the catalog folder first and enter its address.
