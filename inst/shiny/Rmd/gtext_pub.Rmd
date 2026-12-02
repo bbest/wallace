@@ -1,0 +1,16 @@
+---
+title: "Publish"
+output: html_document
+---
+
+### **Component: Publish**
+
+**ORIENTATION**
+
+Reproducibility (see **Component: Reproduce**) documents *how* a model was built; publishing makes the *result* findable and usable by others. The module in this component describes a finished prediction, together with its metadata, as a SpatioTemporal Asset Catalog (STAC) with the STAC SDM extension, so it can be cited, viewed on a web map and reused without re-running the analysis. The prediction is stored as a Cloud Optimized GeoTIFF and the metadata as a STAC Item derived from the session's Range Modeling Metadata Standards (RMMS) record, with the evaluation of the selected model. The catalog can be saved as a folder to host anywhere (no account needed), sent to a STAC API you run, or uploaded to the hosted Ocean Metrics catalog, which needs a publish token, has a free plan of 10 MB and lets you submit an Item for review. The work is done by the R package `stacsdm4r`, which must be installed (see the module guidance).
+
+**REFERENCES**
+
+Merow, C., et al. (2019). Species' range model metadata standards: RMMS. *Global Ecology and Biogeography*, 28(12), 1912-1924. <https://doi.org/10.1111/geb.12993>
+
+STAC SDM extension: <https://github.com/oceanmetrics/stac-sdm>.

@@ -1,3 +1,11 @@
+wallace 2.3.0
+=============
+- New component **Publish** (`pub`) with module *Publish a prediction as a STAC catalog* (`pub_stacsdm`), a thin front end to the suggested package `stacsdm4r` (not on CRAN: `remotes::install_github("oceanmetrics/stacsdm4r")`; the module says so when it is missing). It writes the visualized or transferred prediction as a Cloud Optimized GeoTIFF and describes it as a STAC Item with the STAC SDM extension: the `sdm:` fields from the session's RMMS metadata, the evaluation metrics and a diagnostics bundle (response curves, variable importance) of the selected model, the RMMS record and an optional draft ODMAP protocol. The validated catalog is published to one of three targets: a catalog folder downloaded as a zip (no account), a STAC API, or the hosted Ocean Metrics catalog (publish token, plan and quota shown, free plan 10 MB, link to upgrade when the quota is used up, submit for review), and the Results tab lists the links the target returned.
+- New exported functions `pub_stacsdm()` (session objects to a validated STAC catalog) and `pub_stacsdm_publish()` (catalog to a folder, a STAC API or the hosted API).
+- Tokens are typed in the module (the hosted target also reads the environment variable `STACSDM_TOKEN`) and are never written to the log, to a saved session or to the session code; the session code reproduces the publication with `stacsdm4r` and reads the token from `STACSDM_TOKEN`.
+- New suggested package: `stacsdm4r`.
+- Fixed a recycling warning in the session-code knit loop when the number of components is odd.
+
 wallace 2.2.1
 =============
 - Fixed image paths in the Team section.

@@ -81,7 +81,7 @@ function(input, output, session) {
   })
 
   # Help Component
-  help_components <- c("occs", "envs", "poccs", "penvs", "espace", "part", "model", "vis", "xfer")
+  help_components <- c("occs", "envs", "poccs", "penvs", "espace", "part", "model", "vis", "xfer", "pub")
   lapply(help_components, function(component) {
     btn_id <- paste0(component, "Help")
     observeEvent(input[[btn_id]], updateTabsetPanel(session, "main", "Component Guidance"))
@@ -115,6 +115,7 @@ function(input, output, session) {
   observeEvent(input$xfer_timeHelp, updateTabsetPanel(session, "main", "Module Guidance"))
   observeEvent(input$xfer_userHelp, updateTabsetPanel(session, "main", "Module Guidance"))
   observeEvent(input$xfer_messHelp, updateTabsetPanel(session, "main", "Module Guidance"))
+  observeEvent(input$pub_stacsdmHelp, updateTabsetPanel(session, "main", "Module Guidance"))
 
   ######################## #
   ### MAPPING LOGIC ####

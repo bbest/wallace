@@ -43,7 +43,7 @@ for (file in base_module_files) source(file, local = TRUE)
 # The components that have modules. These names must match the values of the
 # tabs of the components in the UI.
 COMPONENTS <- c("occs", "envs", "poccs", "penvs", "espace", "part", "model",
-                "vis", "xfer", "rep")
+                "vis", "xfer", "rep", "pub")
 
 # Information about modules that various parts of the app need access to
 COMPONENT_MODULES <- list()
@@ -79,7 +79,8 @@ base_module_configs <- c(
   "modules/xfer_mess.yml",
   "modules/rep_markdown.yml",
   "modules/rep_rmms.yml",
-  "modules/rep_refPackages.yml"
+  "modules/rep_refPackages.yml",
+  "modules/pub_stacsdm.yml"
 )
 
 # Load user-defined modules

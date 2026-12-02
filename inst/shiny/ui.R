@@ -52,6 +52,7 @@ tagList(
     tabPanel("Visualize", value = 'vis'),
     tabPanel("Transfer", value = 'xfer'),
     tabPanel("Reproduce", value = 'rep'),
+    tabPanel("Publish", value = 'pub'),
     navbarMenu("Support", icon = icon("life-ring"),
                HTML('<a href="https://wallaceecomod.github.io/" target="_blank">Wallace Homepage</a>'),
                HTML('<a href="https://groups.google.com/g/wallaceEcoMod" target="_blank">Google Group</a>'),
@@ -191,6 +192,18 @@ tagList(
             ),
             tags$hr(),
             insert_modules_ui("rep")
+          ),
+          # PUBLISH ####
+          conditionalPanel(
+            "input.tabs == 'pub'",
+            div("Component: Publish", class = "componentName"),
+            help_comp_ui("pubHelp"),
+            radioButtons(
+              "pubSel", "Modules Available:",
+              choices = insert_modules_options("pub"),
+              selected = character(0)),
+            tags$hr(),
+            insert_modules_ui("pub")
           )
         )
       ),

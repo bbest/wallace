@@ -1,0 +1,35 @@
+```{asis, echo = {{pub_stacsdm_knit}}, eval = {{pub_stacsdm_knit}}, include = {{pub_stacsdm_knit}}}
+### Publish
+The prediction is described as a STAC Item with the STAC SDM extension and published with the R package `stacsdm4r` (install it with `remotes::install_github("oceanmetrics/stacsdm4r")`). A token, where one is needed, is read from the environment variable `STACSDM_TOKEN`: never store a token in a script.
+```
+
+```{r, echo = {{pub_stacsdm_knit}}, include = {{pub_stacsdm_knit}}}
+# The prediction that was published (after several transfers, name the one meant)
+pubPred_{{spAbr}} <- {{pub_pred_rmd}}_{{spAbr}}
+if (is.list(pubPred_{{spAbr}})) pubPred_{{spAbr}} <- pubPred_{{spAbr}}[[2]]
+# The session metadata that the sdm: fields are built from, in the RMMS layout
+pubRmm_{{spAbr}} <- list(
+  data = list(
+    occurrence = list(taxon = "{{spName}}"),
+    environment = list(variableNames = names(bgMask_{{spAbr}}){{pub_years_rmd}})),
+  model = list(algorithms = {{pub_alg_rmd}}),
+  prediction = list(notes = {{pub_predType_rmd}},
+                    binary = list(thresholdRule = {{pub_thr_rmd}})))
+# Write the prediction as a Cloud Optimized GeoTIFF and describe it as a STAC
+# Item (evaluation metrics, diagnostics of the selected model) in a validated
+# static catalog
+pubCatalog_{{spAbr}} <- pub_stacsdm(
+  pred = pubPred_{{spAbr}},
+  spN = "{{sp}}",
+  rmm = pubRmm_{{spAbr}},
+  authority = {{pub_authority_rmd}},
+  evalOut = model_{{spAbr}},
+  curModel = {{pub_model_rmd}},
+  xfer = {{pub_xfer_rmd}},
+  collection = {{pub_collection_rmd}},
+  odmap = {{pub_odmap_rmd}})
+stacsdm4r::sdm_validate(pubCatalog_{{spAbr}}$dir)
+# Publish the catalog
+pub_{{spAbr}} <- stacsdm4r::sdm_publish(pubCatalog_{{spAbr}}$dir, {{pub_args_rmd}})
+pub_{{spAbr}}$items
+```

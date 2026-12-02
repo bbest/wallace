@@ -1,0 +1,5 @@
+component: "pub"
+short_name: "Publish as STAC"
+long_name: "Publish a prediction as a STAC catalog"
+authors: "Ben Best"
+package: [stacsdm4r]
