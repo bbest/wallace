@@ -546,6 +546,29 @@ test_that("the module links to an upgrade when the quota is used up, and needs a
   })
 })
 
+test_that("the account panel shows the plan, an upgrade link when full, and no quota when unknown", {
+  skip_no_stacsdm()
+  me <- list(user = "amnh", tier = "free", quota_bytes = 10 * 1024^2, used_bytes = 10 * 1024^2,
+             upgrade_url = "https://example.org/plans")
+  local_mocked_bindings(.package = "stacsdm4r", sdm_me = function(...) me)
+  local_mocked_bindings(shinyalert = function(...) invisible(), .package = "shinyalert")
+  shiny::testServer(module_fx, args = list(common = fake_common()), {
+    session$setInputs(target = "hosted", token = "t", goCheck = 1)
+    html <- as.character(output$accountUI$html)
+    expect_match(html, "amnh (free plan): 10.0 MB used, of 10.0 MB", fixed = TRUE)
+    expect_match(html, 'href="https://example.org/plans"', fixed = TRUE)
+    # an account without a quota, and one whose quota the API does not state
+    me <<- list(user = "amnh", tier = "partner", unlimited = TRUE, used_bytes = 5 * 1024^2)
+    session$setInputs(goCheck = 2)
+    html <- as.character(output$accountUI$html)
+    expect_match(html, "amnh (partner plan): 5.0 MB used, no quota", fixed = TRUE)
+    expect_false(grepl("Upgrade", html))
+    me <<- list(user = "amnh", tier = "free", used_bytes = 1024^2, upgrade_url = "https://x.org")
+    session$setInputs(goCheck = 3)
+    expect_false(grepl("Upgrade", as.character(output$accountUI$html)))
+  })
+})
+
 test_that("the module saves a catalog folder as a zip without an account", {
   skip_no_stacsdm()
   local_mocked_bindings(shinyalert = function(...) invisible(), .package = "shinyalert")

@@ -118,7 +118,7 @@ pub_stacsdm_module_server <- function(input, output, session, common) {
     if (!is.null(me)) {
       used <- as.numeric(me$used_bytes)
       quota <- as.numeric(me$quota_bytes)
-      over <- over || (!isTRUE(me$unlimited) && used >= quota)
+      over <- over || (!isTRUE(me$unlimited) && isTRUE(used >= quota))
       room <- if (isTRUE(me$unlimited)) "no quota" else sprintf("of %.1f MB", quota / 1024^2)
     }
     url <- if (is.null(upgradeUrl())) me$upgrade_url else upgradeUrl()
