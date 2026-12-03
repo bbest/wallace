@@ -25,10 +25,11 @@ pub_stacsdm_module_ui <- function(id) {
   ns <- shiny::NS(id)
   only <- function(target) sprintf("input['%s'] == '%s'", ns("target"), target)
   tagList(
-    if (!requireNamespace("stacsdm4r", quietly = TRUE)) {
+    if (!requireNamespace("stacsdm4r", quietly = TRUE) ||
+        utils::packageVersion("stacsdm4r") < "0.2.0") {
       tags$div(class = "alert alert-warning",
                "This module needs the R package ", tags$code("stacsdm4r"),
-               ", which is not installed. Install it with ",
+               " (version 0.2.0 or later), which is not installed. Install it with ",
                tags$code('remotes::install_github("oceanmetrics/stacsdm4r")'),
                " and restart Wallace.")
     },
@@ -43,6 +44,8 @@ pub_stacsdm_module_ui <- function(id) {
     textInput(ns("collection"), "Collection id", value = "wallace_models",
               placeholder = "e.g. wallace_models or procyonidae_2026"),
     checkboxInput(ns("odmap"), "Attach a draft ODMAP protocol (CSV)", value = TRUE),
+    # areas that limited the model ----
+    uiOutput(ns("areasUI")),
     tags$hr(),
     # where to publish ----
     radioButtons(ns("target"), "Publish to",
@@ -130,6 +133,23 @@ pub_stacsdm_module_server <- function(input, output, session, common) {
         tags$a(href = url, target = "_blank", "Upgrade for more room")))
   })
 
+  # areas that limited the model ----
+  # what the session knows of them, one line per area of sdm:areas
+  output$areasUI <- renderUI({
+    req(curSp())
+    if (!requireNamespace("stacsdm4r", quietly = TRUE) ||
+        utils::packageVersion("stacsdm4r") < "0.2.0") return()
+    areas <- pub_stacsdm_areas(spp[[curSp()]], xfer = identical(input$source, "xfer"))
+    tagList(
+      strong("Areas that limited the model"),
+      if (length(areas$lines)) {
+        tags$ul(lapply(areas$lines, function(x) tags$li(tags$small(x))))
+      } else {
+        tags$p(tags$small("None is written: the session holds no background extent ",
+                          "(Process Envs component)."))
+      })
+  })
+
   # publish ----
   observeEvent(input$goPublish, {
     req(curSp())
@@ -151,7 +171,8 @@ pub_stacsdm_module_server <- function(input, output, session, common) {
     # FUNCTION CALL ####
     catalog <- pub_stacsdm(pred, curSp(), rmm(), input$authority, evalOut(), model,
                            xfer = xfer, collection = input$collection,
-                           odmap = input$odmap, logger = logger)
+                           odmap = input$odmap, bgExt = spp[[curSp()]]$procEnvs$bgExt,
+                           xfExt = spp[[curSp()]]$transfer$xfExt, logger = logger)
     if (is.null(catalog)) return()
     folder <- tempfile("wallace_stac_")
     res <- pub_stacsdm_publish(
@@ -169,6 +190,7 @@ pub_stacsdm_module_server <- function(input, output, session, common) {
       zip::zipr(zips[[curSp()]], list.files(folder, full.names = TRUE))
     }
     # LOAD INTO SPP ####
+    res$areas <- catalog$areas
     spp[[curSp()]]$pub$stacsdm <- res
     # METADATA ####
     spp[[curSp()]]$rmd$pub_stacsdm <- list(
@@ -232,6 +254,7 @@ pub_stacsdm_module_server <- function(input, output, session, common) {
         row("Target", switch(pub$kind, static = "catalog folder", api = "STAC API",
                              hosted = "Ocean Metrics (hosted)")),
         row("Size", format(structure(pub$bytes, class = "object_size"), units = "auto")),
+        row("Areas", if (length(pub$areas)) tagList(lapply(pub$areas, tags$div))),
         row("File", link(pub$links$file)),
         row("STAC Item", link(pub$links$item)),
         row("STAC Collection", link(pub$links$collection)),
@@ -274,6 +297,20 @@ pub_stacsdm_module_rmd <- function(species) {
   xferObj <- c(if (!is.null(species$rmm$code$wallace$transfer_area)) "xfer_area",
                if (!is.null(species$rmm$code$wallace$transfer_time)) "xfer_time",
                if (!is.null(species$rmd$transfer_user)) "xfer_userEnvs", "xfer_area")[1]
+  # what Wallace recorded of the background extent and, for a transfer, of the
+  # transfer extent (of a drawn polygon only that there is one), as R code
+  dp <- function(x) paste(deparse(x, width.cutoff = 500L), collapse = "")
+  arg <- function(name, x) if (!is.null(x)) paste0(", ", name, " = ", dp(x))
+  occ <- species$rmm$data$occurrence
+  w <- species$rmm$code$wallace
+  areaCode <- Filter(Negate(is.null), c(
+    list(bgBuf = w$bgBuf),
+    if (xfer) list(XfBuff = w$XfBuff, userXfExt = w$userXfExt,
+                   drawExtPolyXfCoords = if (!is.null(w$drawExtPolyXfCoords)) TRUE)))
+  # the object of the session code that holds the polygon of the transfer, as
+  # the transfer modules choose it
+  xfExtObj <- if (!xfer) "bgExt" else if (!is.null(w$userXfShpParams)) "xfer_userExt" else
+    if (!is.null(w$drawExtPolyXfCoords)) "xfer_draw" else "bgExt"
   # arguments of sdm_publish() for the target; a token only ever comes from
   # the environment variable STACSDM_TOKEN
   baseUrl <- if (!is.null(r$baseUrl) && nzchar(r$baseUrl)) paste0(", base_url = ", q(r$baseUrl))
@@ -288,6 +325,10 @@ pub_stacsdm_module_rmd <- function(species) {
     pub_years_rmd = if (length(r$years) == 2) {
       sprintf(", yearMin = %s, yearMax = %s", r$years[1], r$years[2])
     } else "",
+    pub_bg_rmd = paste0("", arg("backgroundSampleSizeRule", occ$backgroundSampleSizeRule),
+                        arg("backgroundSampleSizeSet", occ$backgroundSampleSizeSet)),
+    pub_areaCode_rmd = dp(if (length(areaCode)) areaCode else list()),
+    pub_xfExt_rmd = xfExtObj,
     pub_authority_rmd = q(r$authority),
     pub_model_rmd = q(r$model),
     pub_collection_rmd = q(r$collection),

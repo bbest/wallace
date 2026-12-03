@@ -15,6 +15,8 @@ pub_stacsdm(
   collection = "wallace",
   dir = tempfile("wallace_stac_"),
   odmap = TRUE,
+  bgExt = NULL,
+  xfExt = NULL,
   logger = NULL
 )
 }
@@ -43,6 +45,14 @@ they are filled.}
 
 \item{odmap}{logical. Attach a draft ODMAP protocol (CSV) filled from the Item.}
 
+\item{bgExt}{SpatialPolygons or sf object. Background extent of the model
+(\code{spp[[sp]]$procEnvs$bgExt}). It is described in \code{sdm:areas}
+with the settings the rmm holds and attached as GeoJSON. NULL (default)
+attaches no polygon.}
+
+\item{xfExt}{SpatialPolygons or sf object. Extent of the transfer
+(\code{spp[[sp]]$transfer$xfExt}), read when \code{xfer} is TRUE.}
+
 \item{logger}{Stores all notification messages to be displayed in the Log
 Window of Wallace GUI. Insert the logger reactive list here for running
 in shiny, otherwise leave the default NULL.}
@@ -50,7 +60,8 @@ in shiny, otherwise leave the default NULL.}
 \value{
 list with \code{dir} (the catalog folder), \code{id} (Item id),
   \code{collection}, \code{item}, the \code{threshold} rule and
-  \code{years} of the environmental layers that were described, and
+  \code{years} of the environmental layers that were described,
+  \code{areas} (one line of text per area written to \code{sdm:areas}) and
   \code{advice} (what the specification recommends and the Item lacks);
   NULL on failure (reason logged).
 }
@@ -59,11 +70,12 @@ Maps a Wallace session to calls of the \pkg{stacsdm4r} package:
   the \code{sdm:} block is built from the session's RMMS object, the
   prediction is written as a Cloud Optimized GeoTIFF, and a STAC Item is
   assembled with the evaluation metrics and a diagnostics bundle (response
-  curves, variable importance) of the selected model, the RMMS record and,
-  optionally, a draft ODMAP protocol. Item and Collection are written as a
-  static catalog and validated. Years the specification cannot write (a
-  paleo period) are left out of the Item, with a message. Nothing is
-  uploaded: see \code{\link{pub_stacsdm_publish}}.
+  curves, variable importance) of the selected model, the areas that limited
+  the model (\code{sdm:areas}, see \code{\link{pub_stacsdm_areas}}) with
+  their polygons, the RMMS record and, optionally, a draft ODMAP protocol.
+  Item and Collection are written as a static catalog and validated. Years
+  the specification cannot write (a paleo period) are left out of the Item,
+  with a message. Nothing is uploaded: see \code{\link{pub_stacsdm_publish}}.
 }
 \examples{
 \dontrun{

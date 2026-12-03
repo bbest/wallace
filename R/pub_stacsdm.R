@@ -25,13 +25,14 @@
 # work: the sdm: block, the Cloud Optimized GeoTIFF, the STAC documents, their
 # validation and the three publish targets. stacsdm4r is a suggested package.
 
-# is stacsdm4r installed? logs how to install it when it is not
-pub_stacsdm_installed <- function(logger = NULL, pkg = "stacsdm4r") {
-  ok <- requireNamespace(pkg, quietly = TRUE)
+# is stacsdm4r installed, in a version that writes what the module needs? logs
+# how to install it when it is not
+pub_stacsdm_installed <- function(logger = NULL, pkg = "stacsdm4r", version = "0.2.0") {
+  ok <- requireNamespace(pkg, quietly = TRUE) && utils::packageVersion(pkg) >= version
   if (!ok) logger %>% writeLog(
-    type = "error", "Publishing needs the R package '", pkg, "', which is not ",
-    "installed. Install it with remotes::install_github(\"oceanmetrics/", pkg,
-    "\") and restart Wallace.")
+    type = "error", "Publishing needs the R package '", pkg, "' (version ", version,
+    " or later), which is not installed. Install it with remotes::install_github(",
+    "\"oceanmetrics/", pkg, "\") and restart Wallace.")
   ok
 }
 
@@ -44,16 +45,153 @@ pub_stacsdm_msg <- function(e) {
   gsub("\033\\[[0-9;]*m", "", conditionMessage(e))
 }
 
+# polygons of a session as sf geometries in longitude and latitude, which is what
+# GeoJSON holds; Wallace keeps its extents without a CRS, in degrees
+pub_stacsdm_lonlat <- function(x) {
+  if (is.null(x)) return()
+  g <- if (inherits(x, "Spatial")) sf::st_as_sfc(x) else sf::st_geometry(sf::st_as_sf(x))
+  if (is.na(sf::st_crs(g))) sf::st_set_crs(g, 4326) else sf::st_transform(g, 4326)
+}
+
+#' @title pub_stacsdm_areas Areas that limited a model, for its STAC Item
+#' @description Describes the areas a Wallace model was limited to as Area
+#'   Objects of the STAC SDM extension (\code{sdm:areas}), from what the
+#'   session recorded and without further input. The background extent of
+#'   component Process Envs is the area the background points were drawn in
+#'   (role \code{background}); as Wallace predicts on the predictors masked to
+#'   that extent, it is also where the prediction of component Visualize is
+#'   kept (role \code{mask}). A transferred prediction is kept inside the
+#'   transfer extent instead: an area of its own with role \code{mask}, unless
+#'   it is the background extent. The \code{scheme} of an area is
+#'   \code{bounding_box}, \code{convex_hull} (minimum convex polygon),
+#'   \code{buffer} (point buffers) or \code{user_polygon} (drawn or uploaded),
+#'   and its description gives the method and the buffer distance as Wallace
+#'   recorded them. Each polygon is written as GeoJSON (longitude and latitude)
+#'   and attached as an asset with role \code{area}, which the area names.
+#' @param species list. One species of a Wallace session (\code{spp[[sp]]}).
+#'   Read are \code{procEnvs$bgExt} and \code{transfer$xfExt} (the polygons),
+#'   and in \code{rmm} the fields \code{data$occurrence$backgroundSampleSizeRule}
+#'   and \code{backgroundSampleSizeSet}, \code{code$wallace$bgBuf} and, for a
+#'   transfer, \code{code$wallace$XfBuff}, \code{userXfExt},
+#'   \code{userXfShpParams} and \code{drawExtPolyXfCoords}.
+#' @param xfer logical. TRUE when the prediction to publish is a transferred one.
+#' @param dir character. Folder the polygons are written to. NULL (default)
+#'   writes no file: the areas are described but name no asset.
+#' @param prefix character. Start of the names of the files.
+#' @return list with \code{areas} (\code{stacsdm4r::sdm_area()} objects; empty
+#'   when the session has no background extent and no transfer extent),
+#'   \code{assets} (named list of \code{stacsdm4r::sdm_asset()} objects with
+#'   role \code{area}, one per polygon written) and \code{lines} (one line of
+#'   text per area, for display).
+#' @examples
+#' \dontrun{
+#' species <- list(
+#'   procEnvs = list(bgExt = bgExt),
+#'   rmm = list(data = list(occurrence = list(
+#'                backgroundSampleSizeRule = "minimum convex polygon, 0.5 degree buffer")),
+#'              code = list(wallace = list(bgBuf = 0.5))))
+#' pub_stacsdm_areas(species)$lines
+#' }
+#' @export
+pub_stacsdm_areas <- function(species, xfer = FALSE, dir = NULL, prefix = "wallace") {
+  if (!pub_stacsdm_installed()) return()
+  occ <- species$rmm$data$occurrence
+  w <- species$rmm$code$wallace
+  num <- function(x) {
+    x <- suppressWarnings(as.numeric(unlist(x))[1])
+    if (is.na(x)) NULL else x
+  }
+  buffered <- function(buf) {
+    if (is.null(buf)) "" else if (buf == 0) ", without a buffer" else
+      paste0(", buffered by ", buf, if (buf == 1) " degree" else " degrees")
+  }
+  bgExt <- pub_stacsdm_lonlat(species$procEnvs$bgExt)
+  xfExt <- if (xfer) pub_stacsdm_lonlat(species$transfer$xfExt)
+  out <- list(areas = list(), assets = list(), lines = character())
+  # one area: its polygon (when a folder is given), the object and a line of text
+  add <- function(out, key, roles, title, label, what, more = NULL, scheme = NULL, poly = NULL) {
+    if (!is.null(poly) && !is.null(dir)) {
+      file <- file.path(dir, paste0(prefix, "_", key, ".geojson"))
+      dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+      sf::st_write(sf::st_sf(area = key, geometry = poly), file, driver = "GeoJSON",
+                   layer_options = "RFC7946=YES", quiet = TRUE, delete_dsn = TRUE)
+      out$assets[[key]] <- stacsdm4r::sdm_asset(
+        file, roles = "area", title = paste0(title, " (polygon)"))
+    }
+    out$areas <- c(out$areas, list(stacsdm4r::sdm_area(
+      roles, title = title, scheme = scheme, asset = if (!is.null(out$assets[[key]])) key,
+      description = paste(c(paste0(label, " of Wallace: ", what, "."), more), collapse = " "))))
+    out$lines <- c(out$lines, paste0(
+      paste(roles, collapse = " and "), ": ", tolower(label), ", ", what,
+      if (!is.null(poly)) " (polygon attached as GeoJSON)"))
+    out
+  }
+  # background extent ----
+  # each of the three modules of Process Envs overwrites the rule and the
+  # buffer, so they tell which one made the extent the session holds
+  rule <- as.character(unlist(occ$backgroundSampleSizeRule))
+  rule <- rule[!is.na(rule) & nzchar(rule)]
+  sel <- sub(",.*$", "", c(rule, "")[1])
+  buf <- num(w$bgBuf)
+  if (is.null(buf)) buf <- num(sub("^.*, *(.*) degree buffer$", "\\1", c(rule, "")[1]))
+  bg <- if (sel == "bounding box") {
+    list("bounding_box", paste0("bounding box of the occurrence records", buffered(buf)))
+  } else if (sel == "minimum convex polygon") {
+    list("convex_hull", paste0("minimum convex polygon of the occurrence records", buffered(buf)))
+  } else if (sel == "point buffers") {
+    list("buffer", paste0(
+      "buffers ", if (!is.null(buf)) paste0("of ", buf, if (buf == 1) " degree " else " degrees "),
+      "around the occurrence records"))
+  } else if (grepl("^Draw Polygon", sel)) {
+    list("user_polygon", paste0("polygon drawn on the map by the user", buffered(buf)))
+  } else if (length(rule)) {
+    file <- c(grep("\\.(shp|csv)$", rule, value = TRUE, ignore.case = TRUE), rule)[1]
+    list("user_polygon", paste0("polygon supplied by the user (", file, ")", buffered(buf)))
+  } else if (!is.null(bgExt)) {
+    list(NULL, "extent held by the session, made by a method that was not recorded")
+  }
+  # a transfer made over the background extent is kept inside the same polygon
+  same <- !is.null(bgExt) && !is.null(xfExt) &&
+    isTRUE(all.equal(sf::st_coordinates(bgExt), sf::st_coordinates(xfExt)))
+  if (!is.null(bg)) {
+    n <- num(occ$backgroundSampleSizeSet)
+    mask <- !xfer || same
+    out <- add(
+      out, "area_background", c("background", if (mask) "mask"),
+      title = if (mask) "Background and prediction extent" else "Background extent",
+      label = "Background extent", what = bg[[2]], scheme = bg[[1]], poly = bgExt,
+      more = c(
+        if (!is.null(n)) paste0(n, " background points were sampled inside it."),
+        if (mask) paste0("The ", if (xfer) "transferred ", "prediction is kept inside it: the ",
+                         "predictors were masked to it, so cells outside hold no data.")))
+  }
+  # transfer extent ----
+  if (!is.null(xfExt) && !same) {
+    by <- c(if (!is.null(w$drawExtPolyXfCoords)) "drawn on the map",
+            if (!is.null(w$userXfExt) || !is.null(w$userXfShpParams)) "supplied")
+    out <- add(
+      out, "area_transfer", "mask", title = "Transfer extent", label = "Transfer extent",
+      what = if (length(by)) {
+        paste0("polygon ", paste(by, collapse = " or "), " by the user", buffered(num(w$XfBuff)))
+      } else "extent held by the session, made by a method that was not recorded",
+      scheme = if (length(by)) "user_polygon", poly = xfExt,
+      more = paste0("The transferred prediction is kept inside it: the predictors were ",
+                    "masked to it, so cells outside hold no data."))
+  }
+  out
+}
+
 #' @title pub_stacsdm Describe a model prediction as a STAC catalog
 #' @description Maps a Wallace session to calls of the \pkg{stacsdm4r} package:
 #'   the \code{sdm:} block is built from the session's RMMS object, the
 #'   prediction is written as a Cloud Optimized GeoTIFF, and a STAC Item is
 #'   assembled with the evaluation metrics and a diagnostics bundle (response
-#'   curves, variable importance) of the selected model, the RMMS record and,
-#'   optionally, a draft ODMAP protocol. Item and Collection are written as a
-#'   static catalog and validated. Years the specification cannot write (a
-#'   paleo period) are left out of the Item, with a message. Nothing is
-#'   uploaded: see \code{\link{pub_stacsdm_publish}}.
+#'   curves, variable importance) of the selected model, the areas that limited
+#'   the model (\code{sdm:areas}, see \code{\link{pub_stacsdm_areas}}) with
+#'   their polygons, the RMMS record and, optionally, a draft ODMAP protocol.
+#'   Item and Collection are written as a static catalog and validated. Years
+#'   the specification cannot write (a paleo period) are left out of the Item,
+#'   with a message. Nothing is uploaded: see \code{\link{pub_stacsdm_publish}}.
 #' @param pred RasterLayer or SpatRaster. Prediction to publish.
 #' @param spN character. Species name, as used in Wallace.
 #' @param rmm rangeModelMetadata object of the species, or such a list.
@@ -68,12 +206,19 @@ pub_stacsdm_msg <- function(e) {
 #' @param collection character. Id of the STAC Collection.
 #' @param dir character. Folder to write to.
 #' @param odmap logical. Attach a draft ODMAP protocol (CSV) filled from the Item.
+#' @param bgExt SpatialPolygons or sf object. Background extent of the model
+#'   (\code{spp[[sp]]$procEnvs$bgExt}). It is described in \code{sdm:areas}
+#'   with the settings the rmm holds and attached as GeoJSON. NULL (default)
+#'   attaches no polygon.
+#' @param xfExt SpatialPolygons or sf object. Extent of the transfer
+#'   (\code{spp[[sp]]$transfer$xfExt}), read when \code{xfer} is TRUE.
 #' @param logger Stores all notification messages to be displayed in the Log
 #'   Window of Wallace GUI. Insert the logger reactive list here for running
 #'   in shiny, otherwise leave the default NULL.
 #' @return list with \code{dir} (the catalog folder), \code{id} (Item id),
 #'   \code{collection}, \code{item}, the \code{threshold} rule and
-#'   \code{years} of the environmental layers that were described, and
+#'   \code{years} of the environmental layers that were described,
+#'   \code{areas} (one line of text per area written to \code{sdm:areas}) and
 #'   \code{advice} (what the specification recommends and the Item lacks);
 #'   NULL on failure (reason logged).
 #' @examples
@@ -86,7 +231,8 @@ pub_stacsdm_msg <- function(e) {
 #' @export
 pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NULL,
                         xfer = FALSE, collection = "wallace",
-                        dir = tempfile("wallace_stac_"), odmap = TRUE, logger = NULL) {
+                        dir = tempfile("wallace_stac_"), odmap = TRUE, bgExt = NULL,
+                        xfExt = NULL, logger = NULL) {
   if (!pub_stacsdm_installed(logger)) return()
   if (is.null(authority) || !nzchar(trimws(authority))) {
     logger %>% writeLog(type = "error", "Enter the author or organisation of the model.")
@@ -117,11 +263,21 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
         NULL
       })
     metrics <- bundle$evaluation$metrics
+    # algorithm, model and prediction type, once each (BIOCLIM names all three alike)
+    what <- c(alg, curModel, predType)
+    what <- what[!duplicated(tolower(what))]
+    id <- stacsdm4r::sdm_item_id("wallace", spN, what, if (isThr) paste0("thr-", thr),
+                                 if (xfer) "xfer")
+    # the areas that limited the model, and their polygons
+    areas <- pub_stacsdm_areas(
+      list(rmm = rmm, procEnvs = list(bgExt = bgExt), transfer = list(xfExt = xfExt)),
+      xfer = xfer, dir = src, prefix = id)
     # every Wallace prediction is an index without a unit; stacsdm4r sets the
     # range of the scales that have one by definition
     sdmProps <- function(...) stacsdm4r::sdm_from_rmm(
       sdmRmm, source_authority = authority, value_unit = "unitless",
-      evaluation = if (length(metrics)) stacsdm4r::sdm_evaluation(metrics = metrics), ...)
+      evaluation = if (length(metrics)) stacsdm4r::sdm_evaluation(metrics = metrics),
+      areas = if (length(areas$areas)) areas$areas, ...)
     props <- tryCatch(sdmProps(), sdm_no_representation = function(e) {
       logger %>% writeLog(
         hlSpp(spN), "The years of the environmental layers (", paste(yrs, collapse = " to "),
@@ -129,11 +285,6 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
         "period before the year 1 or after 9999.")
       sdmProps(env_datetime = NULL)
     })
-    # algorithm, model and prediction type, once each (BIOCLIM names all three alike)
-    what <- c(alg, curModel, predType)
-    what <- what[!duplicated(tolower(what))]
-    id <- stacsdm4r::sdm_item_id("wallace", spN, what, if (isThr) paste0("thr-", thr),
-                                 if (xfer) "xfer")
     cog <- stacsdm4r::sdm_cog(
       pred, file.path(src, paste0(id, ".tif")), web_mercator = FALSE,
       datatype = "FLT4S", resampling = if (isThr) "NEAREST" else "AVERAGE")
@@ -146,6 +297,7 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
       `sci:doi` = "10.1111/ecog.06547",
       `processing:software` = list(wallace = ver("wallace"), stacsdm4r = ver("stacsdm4r")))
     if (!is.null(bundle)) item <- stacsdm4r::sdm_add_diagnostic(item, bundle)
+    item$assets[names(areas$assets)] <- areas$assets
     # reports: the full RMMS record and a draft ODMAP protocol
     report <- function(file, title, standard) stacsdm4r::sdm_asset(
       file, roles = "report", title = title, report_standard = standard)
@@ -170,7 +322,7 @@ pub_stacsdm <- function(pred, spN, rmm, authority, evalOut = NULL, curModel = NU
     v <- stacsdm4r::sdm_validate(catalog, level = "conformant")
     if (!isTRUE(v$ok)) stop(paste(v$errors$pointer, v$errors$message, collapse = "; "))
     list(dir = catalog, id = id, collection = collection, item = item,
-         threshold = thr, years = yrs, advice = v$advice)
+         threshold = thr, years = yrs, areas = areas$lines, advice = v$advice)
   }), error = function(e) e)
   if (inherits(res, "error")) {
     logger %>% writeLog(type = "error", hlSpp(spN),

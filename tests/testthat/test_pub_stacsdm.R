@@ -34,6 +34,28 @@ build <- function(pred = tiny_rl, rmm = rmm_fx, ...) {
 }
 if (has_stacsdm) cat_fx <- build()
 
+# a species of a session as the modules of Process Envs and Transfer leave it:
+# polygons without a CRS, the rule and the buffer in the rmm. `...` are further
+# fields of rmm$code$wallace
+box_fx <- function(xmin, xmax, ymin, ymax) {
+  xy <- cbind(c(xmin, xmin, xmax, xmax, xmin), c(ymin, ymax, ymax, ymin, ymin))
+  sp::SpatialPolygons(list(sp::Polygons(list(sp::Polygon(xy)), 1)))
+}
+bg_fx <- box_fx(-78, -67, 1, 11)
+xf_fx <- box_fx(-75, -70, 3, 8)
+session_fx <- function(rule = NULL, bgBuf = NULL, bgExt = bg_fx, n = NULL, xfExt = NULL, ...) {
+  rmm <- rmm_fx
+  rmm$data$occurrence$backgroundSampleSizeRule <- rule
+  rmm$data$occurrence$backgroundSampleSizeSet <- n
+  rmm$code$wallace <- c(list(bgBuf = bgBuf), list(...))
+  list(rmm = rmm, procEnvs = list(bgExt = bgExt), transfer = list(xfExt = xfExt))
+}
+# the one area of a session, or the area at `i`
+area_fx <- function(..., xfer = FALSE, i = 1) {
+  pub_stacsdm_areas(session_fx(...), xfer = xfer)$areas[[i]]
+}
+kept <- "is kept inside it: the predictors were masked to it, so cells outside hold no data."
+
 # a logger as the app has it (a reactiveVal), for the paths that do not stop
 fake_logger <- function() {
   txt <- ""
@@ -81,6 +103,11 @@ test_that("a missing stacsdm4r is reported with the line that installs it", {
                "remotes::install_github\\(\"oceanmetrics/notInstalledPkg\"\\)")
   skip_no_stacsdm()
   expect_true(wallace:::pub_stacsdm_installed())
+  # sdm:areas came with stacsdm4r 0.2.0: an older one is reported the same way
+  expect_error(wallace:::pub_stacsdm_installed(version = "99.0.0"),
+               "'stacsdm4r' \\(version 99.0.0 or later\\).*remotes::install_github")
+  expect_equal(formals(wallace:::pub_stacsdm_installed)$version, "0.2.0")
+  expect_match(utils::packageDescription("wallace")$Suggests, "stacsdm4r (>= 0.2.0)", fixed = TRUE)
 })
 
 # sdm: block from the rmm ----
@@ -90,6 +117,9 @@ test_that("the Item carries the sdm fields mapped from the rmm", {
   p <- item$properties
   expect_equal(item$type, "Feature")
   expect_true(stacsdm4r::sdm_extension() %in% unlist(item$stac_extensions))
+  # the released 1.1.0 of the extension
+  expect_true("https://oceanmetrics.io/stac-sdm/v1.1.0/schema.json" %in%
+                unlist(item$stac_extensions))
   expect_equal(p[["sdm:response_type"]], "suitability")
   expect_equal(p[["sdm:method"]], "maxent")
   expect_equal(p[["sdm:source_authority"]], "Jane Doe, AMNH")
@@ -246,6 +276,221 @@ test_that("a full RMMS object is attached as a report", {
   expect_true(file.exists(file.path(out$dir, "wallace", "items", paste0(out$id, "_rmm.csv"))))
   # a plain list (the session code) has no RMMS record to attach
   expect_false("rmm" %in% names(cat_fx$item$assets))
+})
+
+# areas that limited the model ----
+test_that("a session without a background extent writes no sdm:areas", {
+  skip_no_stacsdm()
+  none <- pub_stacsdm_areas(session_fx(bgExt = NULL))
+  expect_equal(none, list(areas = list(), assets = list(), lines = character()))
+  expect_equal(pub_stacsdm_areas(list()), none)
+  # a transfer extent is read for a transferred prediction only
+  expect_equal(pub_stacsdm_areas(session_fx(bgExt = NULL, xfExt = xf_fx)), none)
+  expect_null(cat_fx$item$properties[["sdm:areas"]])
+  expect_length(cat_fx$areas, 0)
+  expect_false(any(grepl("^area_", names(cat_fx$item$assets))))
+})
+
+test_that("a bounding box is the background and the mask of a visualized prediction", {
+  skip_no_stacsdm()
+  s <- session_fx("bounding box, 0.5 degree buffer", bgBuf = 0.5, n = 10000, bgSel = "bounding box")
+  out <- pub_stacsdm_areas(s)
+  expect_equal(out$areas, list(list(
+    roles = list("background", "mask"), title = "Background and prediction extent",
+    description = paste(
+      "Background extent of Wallace: bounding box of the occurrence records, buffered by",
+      "0.5 degrees. 10000 background points were sampled inside it. The prediction", kept),
+    scheme = "bounding_box")))
+  expect_equal(out$lines, paste0(
+    "background and mask: background extent, bounding box of the occurrence records, ",
+    "buffered by 0.5 degrees (polygon attached as GeoJSON)"))
+  # without a folder nothing is written and the area names no asset
+  expect_length(out$assets, 0)
+})
+
+test_that("a minimum convex polygon is a convex hull, with the buffer as recorded", {
+  skip_no_stacsdm()
+  a <- area_fx("minimum convex polygon, 0 degree buffer", bgBuf = 0)
+  expect_equal(a$scheme, "convex_hull")
+  expect_match(a$description, fixed = TRUE, paste(
+    "Background extent of Wallace: minimum convex polygon of the occurrence records,",
+    "without a buffer. The prediction is kept"))
+  expect_match(area_fx("minimum convex polygon, 1 degree buffer", bgBuf = 1)$description,
+               "occurrence records, buffered by 1 degree. The", fixed = TRUE)
+  # the buffer is read from the rule when the session code of the rmm has none
+  expect_match(area_fx("minimum convex polygon, 2.5 degree buffer")$description,
+               "occurrence records, buffered by 2.5 degrees.", fixed = TRUE)
+})
+
+test_that("point buffers are a buffer of the distance recorded", {
+  skip_no_stacsdm()
+  a <- area_fx("point buffers, 0.5 degree buffer", bgBuf = 0.5)
+  expect_equal(a$scheme, "buffer")
+  expect_match(a$description, fixed = TRUE,
+               "Background extent of Wallace: buffers of 0.5 degrees around the occurrence records.")
+})
+
+test_that("a drawn and an uploaded background extent are user polygons", {
+  skip_no_stacsdm()
+  # the rule as the module of the drawn extent writes it
+  a <- area_fx("Draw Polygon,  degree buffer", bgBuf = 1)
+  expect_equal(a$scheme, "user_polygon")
+  expect_match(a$description, fixed = TRUE,
+               "Background extent of Wallace: polygon drawn on the map by the user, buffered by 1 degree.")
+  # an upload records the names of its files; a method chosen earlier in the
+  # session (bgSel is never cleared) does not describe it
+  a <- area_fx(c("range.dbf", "range.shp", "range.shx"), bgBuf = 0, bgSel = "bounding box")
+  expect_equal(a$scheme, "user_polygon")
+  expect_match(a$description, fixed = TRUE,
+               "polygon supplied by the user (range.shp), without a buffer.")
+  expect_match(area_fx("vertices.csv", bgBuf = 0.5)$description, fixed = TRUE,
+               "polygon supplied by the user (vertices.csv), buffered by 0.5 degrees.")
+})
+
+test_that("an extent without a recorded method, and a method without an extent, are said as such", {
+  skip_no_stacsdm()
+  a <- area_fx()
+  expect_null(a$scheme)
+  expect_equal(unlist(a$roles), c("background", "mask"))
+  expect_match(a$description, "extent held by the session, made by a method that was not recorded")
+  # the polygon is gone (background reset) and the model is still the one it limited
+  dir <- tempfile("areas_")
+  out <- pub_stacsdm_areas(session_fx("point buffers, 1 degree buffer", bgBuf = 1, bgExt = NULL),
+                           dir = dir)
+  expect_equal(out$areas[[1]]$scheme, "buffer")
+  expect_null(out$areas[[1]]$asset)
+  expect_length(out$assets, 0)
+  expect_false(dir.exists(dir))
+  expect_false(grepl("polygon attached", out$lines))
+})
+
+test_that("the polygon is written as GeoJSON in longitude and latitude and named by the area", {
+  skip_no_stacsdm()
+  dir <- tempfile("areas_")
+  out <- pub_stacsdm_areas(session_fx("bounding box, 0 degree buffer", bgBuf = 0), dir = dir,
+                           prefix = "item-1")
+  file <- file.path(dir, "item-1_area_background.geojson")
+  expect_true(file.exists(file))
+  expect_equal(out$areas[[1]]$asset, "area_background")
+  expect_named(out$assets, "area_background")
+  asset <- out$assets$area_background
+  expect_equal(unlist(asset$roles), "area")
+  expect_equal(asset$type, "application/geo+json")
+  expect_equal(asset$title, "Background and prediction extent (polygon)")
+  expect_equal(asset[["file:size"]], file.size(file))
+  back <- sf::st_read(file, quiet = TRUE)
+  expect_equal(sf::st_crs(back)$epsg, 4326)
+  expect_equal(as.numeric(sf::st_bbox(back)), c(-78, 1, -67, 11))
+  expect_equal(back$area, "area_background")
+  # an extent with a CRS is transformed, an sf object is read as well
+  merc <- sf::st_transform(sf::st_set_crs(sf::st_as_sf(bg_fx), 4326), 3857)
+  out <- pub_stacsdm_areas(session_fx(bgExt = merc), dir = dir, prefix = "item-2")
+  back <- sf::st_read(file.path(dir, "item-2_area_background.geojson"), quiet = TRUE)
+  expect_equal(as.numeric(sf::st_bbox(back)), c(-78, 1, -67, 11), tolerance = 1e-6)
+})
+
+test_that("a transferred prediction is masked by the transfer extent, not by the background", {
+  skip_no_stacsdm()
+  dir <- tempfile("areas_")
+  s <- session_fx("minimum convex polygon, 0.5 degree buffer", bgBuf = 0.5, xfExt = xf_fx,
+                  XfBuff = 1, drawExtPolyXfCoords = "X: c(-75, -70), Y: c(3, 8)")
+  out <- pub_stacsdm_areas(s, xfer = TRUE, dir = dir, prefix = "x")
+  expect_length(out$areas, 2)
+  bg <- out$areas[[1]]
+  expect_equal(unlist(bg$roles), "background")
+  expect_equal(bg$title, "Background extent")
+  expect_false(grepl("is kept inside", bg$description))
+  expect_equal(out$areas[[2]], list(
+    roles = list("mask"), title = "Transfer extent",
+    description = paste(
+      "Transfer extent of Wallace: polygon drawn on the map by the user, buffered by 1 degree.",
+      "The transferred prediction", kept),
+    scheme = "user_polygon", asset = "area_transfer"))
+  expect_named(out$assets, c("area_background", "area_transfer"))
+  expect_equal(as.numeric(sf::st_bbox(sf::st_read(file.path(dir, "x_area_transfer.geojson"),
+                                                  quiet = TRUE))), c(-75, 3, -70, 8))
+  expect_equal(out$lines[2], paste0("mask: transfer extent, polygon drawn on the map by the ",
+                                    "user, buffered by 1 degree (polygon attached as GeoJSON)"))
+  # the same session publishes its visualized prediction with one area
+  vis <- pub_stacsdm_areas(s)
+  expect_length(vis$areas, 1)
+  expect_equal(unlist(vis$areas[[1]]$roles), c("background", "mask"))
+})
+
+test_that("the transfer extent is described by what the session recorded of it", {
+  skip_no_stacsdm()
+  mcp <- "minimum convex polygon, 0.5 degree buffer"
+  xf <- function(...) area_fx(mcp, bgBuf = 0.5, xfExt = xf_fx, ..., xfer = TRUE, i = 2)
+  up <- xf(XfBuff = 0, userXfExt = "shp", userXfShpParams = list(dsn = "x", layer = "range"))
+  expect_equal(up$scheme, "user_polygon")
+  expect_match(up$description, "Transfer extent of Wallace: polygon supplied by the user, without a buffer.",
+               fixed = TRUE)
+  expect_match(xf(XfBuff = 2, userXfExt = "csv")$description,
+               "polygon supplied by the user, buffered by 2 degrees.", fixed = TRUE)
+  # a polygon was drawn and another uploaded in one session: both stay recorded
+  # and neither is claimed
+  both <- xf(XfBuff = 0.5, userXfExt = "shp", drawExtPolyXfCoords = "X: 1, Y: 2")
+  expect_match(both$description, fixed = TRUE,
+               "polygon drawn on the map or supplied by the user, buffered by 0.5 degrees.")
+  # nothing recorded: the buffer of another extent is not given to this one
+  bare <- xf(XfBuff = 3)
+  expect_null(bare$scheme)
+  expect_match(bare$description, fixed = TRUE,
+               "Transfer extent of Wallace: extent held by the session, made by a method that was not recorded.")
+})
+
+test_that("a transfer over the background extent, or without an extent, adds no second area", {
+  skip_no_stacsdm()
+  mcp <- "minimum convex polygon, 0.5 degree buffer"
+  # transfer to a new time over the current extent: one polygon, both roles
+  same <- pub_stacsdm_areas(session_fx(mcp, bgBuf = 0.5, xfExt = bg_fx, XfBuff = 1,
+                                       drawExtPolyXfCoords = "X: 1, Y: 2"), xfer = TRUE)
+  expect_length(same$areas, 1)
+  expect_equal(unlist(same$areas[[1]]$roles), c("background", "mask"))
+  expect_match(same$areas[[1]]$description, paste("The transferred prediction", kept), fixed = TRUE)
+  expect_false(grepl("drawn", same$areas[[1]]$description))
+  # no transfer extent in the session: where the surface is kept is not known
+  lost <- pub_stacsdm_areas(session_fx(mcp, bgBuf = 0.5), xfer = TRUE)
+  expect_length(lost$areas, 1)
+  expect_equal(unlist(lost$areas[[1]]$roles), "background")
+  # a transfer extent and no background at all
+  only <- pub_stacsdm_areas(session_fx(bgExt = NULL, xfExt = xf_fx), xfer = TRUE)
+  expect_length(only$areas, 1)
+  expect_equal(unlist(only$areas[[1]]$roles), "mask")
+})
+
+test_that("the Item carries the areas and their polygons, and stays valid", {
+  skip_no_stacsdm()
+  s <- session_fx("minimum convex polygon, 0.5 degree buffer", bgBuf = 0.5, n = 5000,
+                  xfExt = xf_fx, XfBuff = 0, userXfExt = "shp")
+  out <- build(rmm = s$rmm, bgExt = s$procEnvs$bgExt, xfExt = s$transfer$xfExt)
+  item <- stacsdm4r::sdm_read(file.path(out$dir, "wallace", "items", paste0(out$id, ".json")))
+  areas <- item$properties[["sdm:areas"]]
+  expect_length(areas, 1)
+  expect_equal(unlist(areas[[1]]$roles), c("background", "mask"))
+  expect_equal(areas[[1]]$scheme, "convex_hull")
+  expect_equal(areas[[1]]$asset, "area_background")
+  expect_match(areas[[1]]$description, "buffered by 0.5 degrees. 5000 background points")
+  asset <- item$assets$area_background
+  expect_equal(unlist(asset$roles), "area")
+  expect_equal(asset$href, paste0("./", out$id, "_area_background.geojson"))
+  expect_true(file.exists(file.path(out$dir, "wallace", "items",
+                                    paste0(out$id, "_area_background.geojson"))))
+  expect_equal(out$areas, pub_stacsdm_areas(s)$lines)
+  v <- stacsdm4r::sdm_validate(out$dir, level = "conformant", rashid = "never")
+  expect_true(v$ok)
+  expect_false(any(c("area-geometry", "area-asset") %in% v$advice$rule))
+  # the draft ODMAP protocol answers Background data from the area
+  odmap <- read.csv(file.path(out$dir, "wallace", "items", paste0(out$id, "_odmap.csv")))
+  expect_match(odmap$Value[odmap$element == "Background data"], "minimum convex polygon")
+  # the transferred prediction of the same session: two areas, two polygons
+  xf <- build(rmm = s$rmm, bgExt = s$procEnvs$bgExt, xfExt = s$transfer$xfExt, xfer = TRUE)
+  expect_equal(lapply(xf$item$properties[["sdm:areas"]], function(a) unlist(a$roles)),
+               list("background", "mask"))
+  expect_true(all(c("area_background", "area_transfer") %in% names(xf$item$assets)))
+  v <- stacsdm4r::sdm_validate(xf$dir, level = "conformant", rashid = "never")
+  expect_true(v$ok)
+  expect_false(any(c("area-geometry", "area-asset") %in% v$advice$rule))
 })
 
 # evaluation and diagnostics from the fitted model ----
@@ -529,6 +774,36 @@ test_that("the session code publishes with stacsdm4r and reads the token from th
   expect_match(code, "xfer = TRUE", fixed = TRUE)
   expect_match(code, 'thresholdRule = "p10"', fixed = TRUE)
   expect_false(grepl("STACSDM_TOKEN", code))
+  # without a background extent in the session there is nothing to say of the areas
+  expect_match(code, 'occurrence = list(taxon = "Bassaricyon alleni"),', fixed = TRUE)
+  expect_match(code, "code = list(wallace = list()))", fixed = TRUE)
+  expect_match(code, "bgExt = bgExt_Ba,\n  xfExt = bgExt_Ba)", fixed = TRUE)
+  # the background extent: what Wallace recorded of it, and its polygon
+  bgd <- published_species("folder")
+  bgd$rmm <- session_fx("minimum convex polygon, 0.5 degree buffer", bgBuf = 0.5, n = 10000,
+                        XfBuff = 1, drawExtPolyXfCoords = "X: c(1, 2), Y: c(3, 4)")$rmm
+  code <- paste(session_rmd(bgd)$code, collapse = "\n")
+  expect_silent(parse(text = code))
+  expect_match(code, fixed = TRUE, paste0(
+    'occurrence = list(taxon = "Bassaricyon alleni", backgroundSampleSizeRule = ',
+    '"minimum convex polygon, 0.5 degree buffer", backgroundSampleSizeSet = 10000),'))
+  expect_match(code, "code = list(wallace = list(bgBuf = 0.5)))", fixed = TRUE)
+  expect_match(code, "bgExt = bgExt_Ba,\n  xfExt = bgExt_Ba)", fixed = TRUE)
+  # a transfer: the polygon of the transfer module, and what was recorded of it
+  bgd$rmd$pub_stacsdm$source <- "xfer"
+  code <- paste(session_rmd(bgd)$code, collapse = "\n")
+  expect_match(code, fixed = TRUE,
+               "code = list(wallace = list(bgBuf = 0.5, XfBuff = 1, drawExtPolyXfCoords = TRUE)))")
+  expect_match(code, "xfExt = xfer_draw_Ba)", fixed = TRUE)
+  bgd$rmm$code$wallace <- list(bgBuf = 0.5, XfBuff = 0, userXfExt = "shp",
+                               userXfShpParams = list(dsn = "x", layer = "range"))
+  bgd$rmm$data$occurrence$backgroundSampleSizeRule <- c("range.dbf", "range.shp", "range.shx")
+  code <- paste(session_rmd(bgd)$code, collapse = "\n")
+  expect_silent(parse(text = code))
+  expect_match(code, 'backgroundSampleSizeRule = c("range.dbf", "range.shp", "range.shx")',
+               fixed = TRUE)
+  expect_match(code, 'list(bgBuf = 0.5, XfBuff = 0, userXfExt = "shp")', fixed = TRUE)
+  expect_match(code, "xfExt = xfer_userExt_Ba)", fixed = TRUE)
   # a species that was not published adds nothing to the session code
   none <- session_rmd(list(rmm = rmm_fx, rmd = list()))
   expect_false(none$knit)
@@ -542,10 +817,21 @@ test_that("the session code runs and reproduces the published Item", {
   env$predSel_Ba <- session_code$pred
   env$model_Ba <- session_code$model
   env$bgMask_Ba <- session_code$envs
-  code <- session_rmd(published_species("folder"))$code
+  env$bgExt_Ba <- bg_fx
+  species <- published_species("folder")
+  species$rmm <- session_fx("bounding box, 0.5 degree buffer", bgBuf = 0.5, n = 10000)$rmm
+  code <- session_rmd(species)$code
   in_dir(tempfile("session_"), {
     suppressMessages(eval(parse(text = code), env))
     expect_equal(env$pub_Ba$items$id, session_code$id)
+    # with the areas the module wrote, and the polygon
+    item <- stacsdm4r::sdm_read(file.path("wallace_stac", "wallace", "items",
+                                          paste0(session_code$id, ".json")))
+    expect_equal(item$properties[["sdm:areas"]],
+                 pub_stacsdm_areas(c(species, list(procEnvs = list(bgExt = bg_fx))),
+                                   dir = tempfile("areas_"))$areas)
+    expect_true(file.exists(file.path("wallace_stac", "wallace", "items",
+                                      paste0(session_code$id, "_area_background.geojson"))))
     expect_true(file.exists(file.path("wallace_stac", "wallace", "items",
                                       paste0(session_code$id, ".tif"))))
     expect_true(stacsdm4r::sdm_validate("wallace_stac", level = "conformant", rashid = "never")$ok)
@@ -672,6 +958,52 @@ test_that("the module saves a catalog folder as a zip without an account", {
                       paste0("wallace_models/items/", pub$id, ".tif")) %in% files))
     expect_match(session_rmd(shiny::reactiveValuesToList(spp)[[sp]])$text,
                  'sdm_publish(pubCatalog_Ba$dir, "wallace_stac")', fixed = TRUE)
+  })
+})
+
+test_that("the module previews the areas, one line each, and lists what was published", {
+  skip_no_stacsdm()
+  local_mocked_bindings(shinyalert = function(...) invisible(), .package = "shinyalert")
+  common <- fake_common()
+  spp <- common$spp
+  items <- function(html) lengths(regmatches(html, gregexpr("<li>", html, fixed = TRUE)))
+  shiny::testServer(module_fx, args = list(common = common), {
+    session$setInputs(source = "vis", authority = "Jane Doe", collection = "wallace_models",
+                      odmap = FALSE, target = "folder", apiUrl = "", apiToken = "",
+                      baseUrl = "", token = "")
+    html <- as.character(output$areasUI$html)
+    expect_match(html, "Areas that limited the model", fixed = TRUE)
+    expect_match(html, "None is written: the session holds no background extent", fixed = TRUE)
+    expect_equal(items(html), 0)
+    # a session with a background extent and a transfer over an uploaded polygon
+    s <- session_fx("point buffers, 0.5 degree buffer", bgBuf = 0.5, xfExt = xf_fx, XfBuff = 0,
+                    userXfExt = "csv", transfer_curModel = "fc.LQ_rm.1")
+    spp[[sp]]$rmm <- s$rmm
+    spp[[sp]]$procEnvs <- s$procEnvs
+    spp[[sp]]$transfer <- list(xfExt = xf_fx, mapXfer = tiny_rl)
+    session$flushReact()
+    html <- as.character(output$areasUI$html)
+    expect_equal(items(html), 1)
+    expect_match(html, fixed = TRUE, paste0(
+      "background and mask: background extent, buffers of 0.5 degrees around the occurrence ",
+      "records (polygon attached as GeoJSON)"))
+    session$setInputs(source = "xfer")
+    html <- as.character(output$areasUI$html)
+    expect_equal(items(html), 2)
+    expect_match(html, "<small>background: background extent, buffers of 0.5 degrees", fixed = TRUE)
+    expect_match(html, "mask: transfer extent, polygon supplied by the user, without a buffer",
+                 fixed = TRUE)
+    # published: the same lines in the results, the polygons in the catalog
+    session$setInputs(goPublish = 1)
+    pub <- spp[[sp]]$pub$stacsdm
+    expect_equal(pub$areas, pub_stacsdm_areas(shiny::reactiveValuesToList(spp)[[sp]], xfer = TRUE)$lines)
+    expect_length(pub$areas, 2)
+    links <- as.character(output$links$html)
+    expect_match(links, "<td>Areas</td>", fixed = TRUE)
+    expect_match(links, "<div>mask: transfer extent, polygon supplied by the user", fixed = TRUE)
+    files <- zip::zip_list(output$dlCatalog)$filename
+    expect_true(all(paste0("wallace_models/items/", pub$id, "_area_",
+                           c("background", "transfer"), ".geojson") %in% files))
   })
 })
 

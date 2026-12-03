@@ -10,14 +10,15 @@ if (is.list(pubPred_{{spAbr}})) pubPred_{{spAbr}} <- pubPred_{{spAbr}}[[2]]
 # The session metadata that the sdm: fields are built from, in the RMMS layout
 pubRmm_{{spAbr}} <- list(
   data = list(
-    occurrence = list(taxon = "{{spName}}"),
+    occurrence = list(taxon = "{{spName}}"{{pub_bg_rmd}}),
     environment = list(variableNames = names(bgMask_{{spAbr}}){{pub_years_rmd}})),
   model = list(algorithms = {{pub_alg_rmd}}),
   prediction = list(notes = {{pub_predType_rmd}},
-                    binary = list(thresholdRule = {{pub_thr_rmd}})))
+                    binary = list(thresholdRule = {{pub_thr_rmd}})),
+  code = list(wallace = {{pub_areaCode_rmd}}))
 # Write the prediction as a Cloud Optimized GeoTIFF and describe it as a STAC
-# Item (evaluation metrics, diagnostics of the selected model) in a validated
-# static catalog
+# Item (evaluation metrics, diagnostics of the selected model, the areas that
+# limited the model with their polygons) in a validated static catalog
 pubCatalog_{{spAbr}} <- pub_stacsdm(
   pred = pubPred_{{spAbr}},
   spN = "{{sp}}",
@@ -27,7 +28,9 @@ pubCatalog_{{spAbr}} <- pub_stacsdm(
   curModel = {{pub_model_rmd}},
   xfer = {{pub_xfer_rmd}},
   collection = {{pub_collection_rmd}},
-  odmap = {{pub_odmap_rmd}})
+  odmap = {{pub_odmap_rmd}},
+  bgExt = bgExt_{{spAbr}},
+  xfExt = {{pub_xfExt_rmd}}_{{spAbr}})
 stacsdm4r::sdm_validate(pubCatalog_{{spAbr}}$dir)
 # Publish the catalog
 pub_{{spAbr}} <- stacsdm4r::sdm_publish(pubCatalog_{{spAbr}}$dir, {{pub_args_rmd}})

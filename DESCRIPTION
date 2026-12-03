@@ -72,7 +72,7 @@ Suggests:
     raster,
     rgbif (>= 3.3.0),
     sp,
-    stacsdm4r,
+    stacsdm4r (>= 0.2.0),
     terra (>= 1.9-11), 
     testthat,
     tools
